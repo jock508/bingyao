@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1,user-scalable=no">
+<title>冰钥 · 密码库</title>
+<meta name="theme-color" content="#A5D8EC">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="冰钥">
+<meta name="format-detection" content="telephone=no">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+
+<div id="app">
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+          <path d="M12 2v20M4 6l16 12M20 6L4 18"/>
+        </svg>
+      </span>
+      <h1>冰钥</h1>
+    </div>
+    <div class="actions">
+      <button id="btnSearch" class="icon-btn" aria-label="搜索">
+        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+      </button>
+      <button id="btnView" class="icon-btn" aria-label="切换视图">
+        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg>
+      </button>
+      <button id="btnSettings" class="icon-btn" aria-label="设置">
+        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.56V21a2 2 0 1 1-4 0v-.11a1.7 1.7 0 0 0-1.11-1.56 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.56-1H3a2 2 0 1 1 0-4h.11a1.7 1.7 0 0 0 1.56-1.11 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34H9a1.7 1.7 0 0 0 1-1.56V3a2 2 0 1 1 4 0v.11a1.7 1.7 0 0 0 1 1.56 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87V9a1.7 1.7 0 0 0 1.56 1H21a2 2 0 1 1 0 4h-.11a1.7 1.7 0 0 0-1.49 1z"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <div id="searchBar" class="searchbar hidden">
+    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+    <input id="searchInput" type="search" placeholder="搜索名称、用户名或网址" autocomplete="off">
+    <button id="btnSearchClose" class="text-btn">取消</button>
+  </div>
+
+  <main id="main">
+    <section id="deck" class="deck" aria-label="卡片堆"></section>
+    <section id="grid" class="grid hidden" aria-label="卡片列表"></section>
+
+    <div id="empty" class="empty hidden">
+      <div class="empty-art">🔐</div>
+      <h2>还没有任何条目</h2>
+      <p>点右下角的 ＋ 添加第一个账号</p>
+      <button id="btnEmptyAdd" class="primary-btn">添加条目</button>
+    </div>
+  </main>
+
+  <p id="hint" class="hint">左右滑动切换 · 点按查看 · 长按编辑</p>
+
+  <button id="btnAdd" class="fab" aria-label="添加">
+    <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+  </button>
+</div>
+
+<!-- 详情 -->
+<div id="detail" class="sheet hidden" role="dialog" aria-modal="true">
+  <div class="sheet-bg" data-close></div>
+  <div class="sheet-panel">
+    <div class="grabber"></div>
+    <div id="detailBody"></div>
+  </div>
+</div>
+
+<!-- 编辑 -->
+<div id="editor" class="sheet hidden" role="dialog" aria-modal="true">
+  <div class="sheet-bg" data-close></div>
+  <div class="sheet-panel tall">
+    <div class="grabber"></div>
+    <div class="sheet-head">
+      <button class="text-btn" data-close>取消</button>
+      <h2 id="editorTitle">新建条目</h2>
+      <button id="btnSave" class="text-btn strong">保存</button>
+    </div>
+    <div class="form">
+      <div class="cover-picker">
+        <div id="coverPreview" class="cover-preview">
+          <span class="cover-placeholder">点击选择封面图</span>
+        </div>
+        <input id="coverInput" type="file" accept="image/*" hidden>
+        <button id="btnRemoveCover" class="chip hidden">移除封面</button>
+      </div>
+
+      <div class="icon-row">
+        <div id="iconPreview" class="icon-preview">🔐</div>
+        <button id="btnPickIconImage" class="chip">用图片作图标</button>
+        <button id="btnPickEmoji" class="chip">用 Emoji</button>
+        <input id="iconFileInput" type="file" accept="image/*" hidden>
+      </div>
+      <div id="emojiPanel" class="emoji-panel hidden"></div>
+
+      <label class="field">
+        <span>名称</span>
+        <input id="fName" type="text" placeholder="例如：Google、招商银行" autocomplete="off">
+      </label>
+      <label class="field">
+        <span>用户名</span>
+        <input id="fUsername" type="text" placeholder="登录名 / 昵称" autocomplete="off" autocapitalize="none">
+      </label>
+      <label class="field">
+        <span>账号</span>
+        <input id="fAccount" type="text" placeholder="手机号 / 邮箱 / 卡号" autocomplete="off" autocapitalize="none">
+      </label>
+      <label class="field">
+        <span>密码</span>
+        <div class="pw-wrap">
+          <input id="fPassword" type="text" placeholder="密码" autocomplete="off" autocapitalize="none">
+          <button id="btnGenPw" class="mini-btn" type="button">随机</button>
+        </div>
+      </label>
+      <label class="field">
+        <span>网址</span>
+        <input id="fUrl" type="text" placeholder="https://" autocomplete="off" autocapitalize="none" inputmode="url">
+      </label>
+      <label class="field">
+        <span>备注</span>
+        <textarea id="fNotes" rows="3" placeholder="可选"></textarea>
+      </label>
+      <div class="form-spacer"></div>
+      <button id="btnDelete" class="danger-btn hidden">删除此条目</button>
+    </div>
+  </div>
+</div>
+
+<!-- 设置 -->
+<div id="settings" class="sheet hidden" role="dialog" aria-modal="true">
+  <div class="sheet-bg" data-close></div>
+  <div class="sheet-panel">
+    <div class="grabber"></div>
+    <div class="sheet-head">
+      <span></span>
+      <h2>备份与设置</h2>
+      <button class="text-btn" data-close>完成</button>
+    </div>
+    <div class="settings-body">
+      <div class="stat">
+        <strong id="statCount">0</strong>
+        <span>个条目，仅存在这台设备</span>
+      </div>
+      <button id="btnExport" class="wide-btn">导出备份（.json）</button>
+      <button id="btnImport" class="wide-btn">从备份导入</button>
+      <input id="importInput" type="file" accept=".json,application/json" hidden>
+      <p class="note">备份文件包含明文密码和图片，请勿发到公开场合。换手机前务必先导出一份。</p>
+      <button id="btnClear" class="wide-btn danger">清空所有数据</button>
+      <p class="note small">冰钥 v1.0 · 离线可用 · 数据不上传</p>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast" role="status"></div>
+
+<script src="app.js"></script>
+</body>
+</html>
