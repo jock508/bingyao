@@ -585,24 +585,36 @@
   }
 
   /* ---------------- backup ---------------- */
-  function exportBackup() {
+  async function exportBackup() {
     const data = {
       app: 'bingyao',
       version: 1,
       exportedAt: new Date().toISOString(),
       items: state.items
     };
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
     const d = new Date();
     const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
+    const name = `bingyao-backup-${stamp}.json`;
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+
+    // iOS「添加到主屏幕」里 a[download] 不可靠，优先走系统分享（可存到「文件」或发给自己）
+    try {
+      const file = new File([blob], name, { type: 'application/json' });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({ files: [file], title: '冰钥备份' });
+        toast('备份已交给系统');
+        return;
+      }
+    } catch (e) { /* 用户取消分享则继续走下载 */ }
+
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
     a.href = url;
-    a.download = `bingyao-backup-${stamp}.json`;
+    a.download = name;
     document.body.appendChild(a);
     a.click();
     a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 3000);
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
     toast('备份已导出');
   }
 
