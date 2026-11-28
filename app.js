@@ -641,8 +641,11 @@
     $('#btnSearch').addEventListener('click', () => {
       els.searchBar.classList.toggle('hidden');
       if (!els.searchBar.classList.contains('hidden')) {
-        if (state.view === 'deck') { state.view = 'grid'; renderDeck(); }
         els.searchInput.focus();
+      } else {
+        els.searchInput.value = '';
+        state.query = '';
+        renderDeck();
       }
     });
     $('#btnSearchClose').addEventListener('click', () => {
