@@ -10,10 +10,20 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="冰钥">
 <meta name="format-detection" content="telephone=no">
-<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="apple-touch-icon" id="touchIcon" href="icons/icon-180.png">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="stylesheet" href="app.css">
+<script>
+  // 尽量在解析阶段就把「桌面图标」设成用户选的，iOS 添加主屏幕时读取的是这里的 href
+  try {
+    var __ic = localStorage.getItem('bingyao.icon');
+    if (__ic) {
+      var __l = document.getElementById('touchIcon');
+      if (__l) __l.setAttribute('href', 'icons/alt/alt-' + __ic + '.png');
+    }
+  } catch (e) {}
+</script>
 </head>
 <body>
 
@@ -58,7 +68,7 @@
     </div>
   </main>
 
-  <p id="hint" class="hint">左右滑动切换 · 点按查看 · 长按编辑</p>
+  <p id="hint" class="hint">上下左右滑动切换 · 点按查看 · 长按编辑</p>
 
   <button id="btnAdd" class="fab" aria-label="添加">
     <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
@@ -149,18 +159,46 @@
         <strong id="statCount">0</strong>
         <span>个条目，仅存在这台设备</span>
       </div>
+
+      <p class="sect-title">桌面图标</p>
+      <div id="iconChoices" class="icon-grid"></div>
+      <p class="note">选好后：删掉桌面上的「冰钥」→ 用 Safari 重新打开本页 → 分享 → 添加到主屏幕。iOS 不允许直接改已安装图标的样式，只能这样换一次。</p>
+      <button id="btnIconHelp" class="wide-btn">想用自己的照片当图标？</button>
+
+      <p class="sect-title">备份</p>
       <button id="btnExport" class="wide-btn">导出备份（.json）</button>
       <button id="btnImport" class="wide-btn">从备份导入</button>
       <input id="importInput" type="file" accept=".json,application/json" hidden>
       <p class="note">备份文件包含明文密码和图片，请勿发到公开场合。换手机前务必先导出一份。</p>
+
+      <p class="sect-title">关于</p>
+      <button id="btnUpdate" class="wide-btn">检查更新</button>
       <button id="btnClear" class="wide-btn danger">清空所有数据</button>
-      <p class="note small">冰钥 v1.0 · 离线可用 · 数据不上传</p>
+      <p class="note small"><span id="appVersion">冰钥 v1.1</span> · 离线可用 · 数据不上传</p>
+    </div>
+  </div>
+</div>
+
+<!-- 图标说明 -->
+<div id="iconHelp" class="sheet hidden" role="dialog" aria-modal="true">
+  <div class="sheet-bg" data-close></div>
+  <div class="sheet-panel">
+    <div class="grabber"></div>
+    <div class="sheet-head">
+      <span></span>
+      <h2>换成自己的照片</h2>
+      <button class="text-btn" data-close>完成</button>
+    </div>
+    <div class="settings-body">
+      <p class="note">iOS 的网页应用只能使用固定图片作为图标，不能像 App 那样在系统里换。有两个办法：</p>
+      <p class="note"><b>1. 用上面内置的 12 个图标</b><br>选一个 → 删掉桌面图标 → 重新「添加到主屏幕」，就是新的样子，全屏独立，体验不变。</p>
+      <p class="note"><b>2. 用你自己的照片</b><br>把照片发给我，我把它做成第 13 个图标选项（或者直接换成默认图标）。我做一次部署，你重新添加一次主屏幕图标就好。</p>
+      <p class="note">两个办法都只影响图标，不影响你已有的数据（同一个网址 = 同一份本地数据）。</p>
     </div>
   </div>
 </div>
 
 <div id="toast" class="toast" role="status"></div>
-
 <script src="app.js"></script>
 </body>
 </html>
