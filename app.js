@@ -1100,7 +1100,23 @@
       navigator.storage.persist().catch(() => {});
     }
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('sw.js').catch(() => {});
+      // 首次安装时 controller 为空；只有「老 SW 被新 SW 替换」才自动刷新，每个会话最多一次
+      const hadController = !!navigator.serviceWorker.controller;
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (!hadController) return;
+        let done = false;
+        try { done = sessionStorage.getItem('bingyao.reloaded') === '1'; sessionStorage.setItem('bingyao.reloaded', '1'); } catch (e) {}
+        if (!done) location.reload();
+      });
+      navigator.serviceWorker.register('sw.js').then((reg) => {
+        reg.update().catch(() => {});
+      }).catch(() => {});
+      // 从后台回到前台时顺便查一次更新（iOS 从主屏恢复时不会重新加载页面）
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') {
+          navigator.serviceWorker.getRegistration().then((reg) => reg && reg.update()).catch(() => {});
+        }
+      });
     }
   }
 
