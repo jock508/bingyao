@@ -5,6 +5,7 @@
   const DB_NAME = 'bingyao-db';
   const DB_VERSION = 1;
   const STORE = 'items';
+  const APP_VERSION = 'v1.1';
 
   const EMOJIS = ['🔐','🔑','🌐','📧','💬','🏦','💳','🛒','🎮','🎬','🎵','📱','💻','☁️','🏠','🚗','✈️','📚','🎓','💼','🏥','🛡️','⚙️','🧾','🎁','🍔','☕️','🏋️','🎨','📷','🔧','🧩'];
 
@@ -63,6 +64,7 @@
     editor: $('#editor'),
     editorTitle: $('#editorTitle'),
     settings: $('#settings'),
+    iconHelp: $('#iconHelp'),
     toast: $('#toast'),
     statCount: $('#statCount')
   };
@@ -181,7 +183,8 @@
     return {
       id: uid(), name: '', username: '', account: '', password: '',
       url: '', notes: '', iconType: 'emoji', icon: '🔐', iconImage: '',
-      cover: '', createdAt: Date.now(), updatedAt: Date.now()
+      cover: '', createdAt: Date.now(), updatedAt: Date.now(),
+      rank: (state.items.length ? Math.min(...state.items.map((i) => (typeof i.rank === 'number' ? i.rank : 0))) - 1 : 0)
     };
   }
 
@@ -215,9 +218,15 @@
   /* ---------------- rendering ---------------- */
   function currentList() {
     const q = state.query.trim().toLowerCase();
-    const list = state.items.slice();
-    if (!q) return list;
-    return list.filter((it) =>
+    const byIdMap = new Map(state.items.map((i) => [i.id, i]));
+    const ordered = [];
+    for (const id of state.order) {
+      const it = byIdMap.get(id);
+      if (it) ordered.push(it);
+    }
+    for (const it of state.items) if (!state.order.includes(it.id)) ordered.push(it);
+    if (!q) return ordered;
+    return ordered.filter((it) =>
       (it.name || '').toLowerCase().includes(q) ||
       (it.username || '').toLowerCase().includes(q) ||
       (it.account || '').toLowerCase().includes(q) ||
@@ -229,6 +238,23 @@
     const ids = new Set(state.items.map((i) => i.id));
     state.order = state.order.filter((id) => ids.has(id));
     for (const it of state.items) if (!state.order.includes(it.id)) state.order.push(it.id);
+  }
+
+  // 把 state.order 落成 rank 写回库（rank 越小越靠前）
+  let orderSaving = Promise.resolve();
+  function persistOrder() {
+    orderSaving = orderSaving.then(async () => {
+      const map = new Map(state.items.map((i) => [i.id, i]));
+      state.order.forEach((id, i) => {
+        const it = map.get(id);
+        if (it && it.rank !== i) it.rank = i;
+      });
+      state.items.sort((a, b) => (a.rank ?? 1e9) - (b.rank ?? 1e9));
+      for (const it of state.items) {
+        try { await dbPut({ ...it }); } catch (e) {}
+      }
+    }).catch(() => {});
+    return orderSaving;
   }
 
   function iconHTML(item, cls) {
@@ -247,6 +273,7 @@
     const card = document.createElement('div');
     card.className = 'card' + (depth === 0 ? ' top' : '');
     card.dataset.id = item.id;
+    card.dataset.depth = String(depth);
     card.style.zIndex = String(20 - depth);
     card.style.transform = `translateY(${depth * 12}px) scale(${1 - depth * 0.045})`;
     card.style.opacity = depth > 2 ? '0' : '1';
@@ -258,8 +285,10 @@
         </div>
         ${iconHTML(item, 'card-icon')}
       </div>
-      <div class="card-stamp stamp-left">查看</div>
-      <div class="card-stamp stamp-right">查看</div>
+      <div class="card-stamp stamp-left">下一张 →</div>
+      <div class="card-stamp stamp-right">← 下一张</div>
+      <div class="card-stamp stamp-top">换一张</div>
+      <div class="card-stamp stamp-bottom">换一张</div>
       <div class="card-body">
         <div class="card-name">${esc(item.name || '未命名')}</div>
         <div class="card-user">${esc(item.username || item.account || '')}</div>
@@ -312,14 +341,7 @@
 
   function drawDeckCards() {
     els.deck.innerHTML = '';
-    const list = currentList();
-    const ordered = [];
-    for (const id of state.order) {
-      const it = list.find((x) => x.id === id);
-      if (it) ordered.push(it);
-    }
-    // 搜索时可能 order 里没有新出现的条目
-    for (const it of list) if (!ordered.includes(it)) ordered.push(it);
+    const ordered = currentList();
 
     const show = ordered.slice(0, 3);
     for (let i = show.length - 1; i >= 0; i--) {
@@ -327,6 +349,9 @@
     }
     const top = els.deck.querySelector('.card.top');
     if (top) attachDrag(top);
+    if (els.hint) {
+      els.hint.textContent = `共 ${state.order.length} 张 · 上下左右滑动切换 · 点按查看`;
+    }
   }
 
   function renderGrid() {
@@ -342,17 +367,187 @@
       </div>`).join('');
   }
 
+  /* ---------------- grid: 长按拖拽排序 ---------------- */
+  let gridDrag = null;
+  let pressState = null;
+  let suppressGridClickUntil = 0;
+
+  // 手机走 touch（pointer 会被原生滚动 pointercancel 打断）；桌面鼠标走 pointer
+  function onGridPressStart(card, x, y) {
+    const timer = setTimeout(() => {
+      if (pressState) pressState.timer = null;
+      startGridDrag(card, x, y);
+    }, 360);
+    pressState = { card, x, y, timer };
+  }
+
+  function cancelPress() {
+    if (pressState && pressState.timer) clearTimeout(pressState.timer);
+    pressState = null;
+  }
+
+  function gridDragMove(x, y) {
+    if (!gridDrag) return;
+    const tx = x - gridDrag.offsetX - gridDrag.rect.left;
+    const ty = y - gridDrag.offsetY - gridDrag.rect.top;
+    gridDrag.card.style.transform = `translate(${tx}px,${ty}px) scale(1.05)`;
+    movePlaceholder(insertionIndex(x, y));
+  }
+
+  function onGridTouchStart(e) {
+    if (e.touches.length !== 1) return;
+    if (state.query.trim()) return;
+    const card = e.target.closest('.gcard');
+    if (!card) return;
+    const t = e.touches[0];
+    onGridPressStart(card, t.clientX, t.clientY);
+  }
+
+  function onGridTouchMove(e) {
+    if (gridDrag) {
+      e.preventDefault();
+      const t = e.touches[0];
+      gridDragMove(t.clientX, t.clientY);
+      return;
+    }
+    if (!pressState) return;
+    const t = e.touches[0];
+    if (Math.hypot(t.clientX - pressState.x, t.clientY - pressState.y) > 10) cancelPress();
+  }
+
+  function onGridTouchEnd() {
+    cancelPress();
+    if (gridDrag) endGridDrag();
+  }
+
+  function onGridMouseDown(e) {
+    if (e.button !== 0) return;
+    if (state.query.trim()) return;
+    const card = e.target.closest('.gcard');
+    if (!card) return;
+    const sx = e.clientX;
+    const sy = e.clientY;
+    onGridPressStart(card, sx, sy);
+    const mv = (ev) => {
+      if (gridDrag) { ev.preventDefault(); gridDragMove(ev.clientX, ev.clientY); return; }
+      if (pressState && Math.hypot(ev.clientX - sx, ev.clientY - sy) > 10) cancelPress();
+    };
+    const up = () => {
+      window.removeEventListener('mousemove', mv);
+      window.removeEventListener('mouseup', up);
+      cancelPress();
+      if (gridDrag) endGridDrag();
+    };
+    window.addEventListener('mousemove', mv);
+    window.addEventListener('mouseup', up);
+  }
+
+  function startGridDrag(card, px, py) {
+    const rect = card.getBoundingClientRect();
+    const ph = document.createElement('div');
+    ph.className = 'gcard-placeholder';
+    ph.style.width = rect.width + 'px';
+    ph.style.height = rect.height + 'px';
+    els.grid.insertBefore(ph, card);
+
+    const offsetX = px - rect.left;
+    const offsetY = py - rect.top;
+    card.classList.add('dragging');
+    card.style.left = rect.left + 'px';
+    card.style.top = rect.top + 'px';
+    card.style.width = rect.width + 'px';
+    card.style.height = rect.height + 'px';
+    document.body.appendChild(card);
+    document.body.classList.add('reordering');
+    if (navigator.vibrate) navigator.vibrate(12);
+    suppressGridClickUntil = Date.now() + 800;
+    pressState = null;
+
+    gridDrag = { card, ph, offsetX, offsetY, rect };
+  }
+
+  function insertionIndex(x, y) {
+    const cards = Array.from(els.grid.querySelectorAll('.gcard')).filter((c) => c !== gridDrag.card);
+    let idx = 0;
+    for (const c of cards) {
+      const r = c.getBoundingClientRect();
+      if (y > r.bottom) idx++;
+      else if (y >= r.top && y <= r.bottom && x > r.left + r.width / 2) idx++;
+    }
+    return idx;
+  }
+
+  function movePlaceholder(idx) {
+    const ph = gridDrag.ph;
+    const cards = Array.from(els.grid.children).filter((el) => el !== ph && el !== gridDrag.card);
+    const ref = cards[idx] || null;
+    if (ref ? ph.nextElementSibling === ref : ph === els.grid.lastElementChild) return;
+
+    const first = new Map(cards.map((c) => [c, c.getBoundingClientRect()]));
+    if (ref) els.grid.insertBefore(ph, ref);
+    else els.grid.appendChild(ph);
+
+    cards.forEach((c) => {
+      const a = first.get(c);
+      const b = c.getBoundingClientRect();
+      const ddx = a.left - b.left;
+      const ddy = a.top - b.top;
+      if (ddx || ddy) {
+        c.style.transition = 'none';
+        c.style.transform = `translate(${ddx}px,${ddy}px)`;
+        requestAnimationFrame(() => {
+          c.style.transition = 'transform .22s cubic-bezier(.3,.8,.3,1)';
+          c.style.transform = '';
+        });
+      }
+    });
+  }
+
+  function endGridDrag() {
+    if (!gridDrag) return;
+    const { card, ph } = gridDrag;
+    const target = ph.getBoundingClientRect();
+    const cur = card.getBoundingClientRect();
+    card.style.transition = 'transform .2s ease';
+    card.style.transform = `translate(${target.left - cur.left}px,${target.top - cur.top}px) scale(1)`;
+
+    setTimeout(() => {
+      card.classList.remove('dragging');
+      card.style.cssText = '';
+      ph.replaceWith(card);
+      document.body.classList.remove('reordering');
+      gridDrag = null;
+
+      const ids = Array.from(els.grid.querySelectorAll('.gcard')).map((c) => c.dataset.id);
+      const rest = state.order.filter((id) => !ids.includes(id));
+      state.order = ids.concat(rest);
+      persistOrder();
+      renderDeck();
+      toast('顺序已更新');
+    }, 210);
+  }
+
   /* ---------------- deck gestures ---------------- */
+  const SWIPE_MIN = 86;
+  const SLOW = new URLSearchParams(location.search).has('slow') ? 4 : 1;
+
   function attachDrag(card) {
     let start = null;
     let timer = null;
     let moved = false;
+    let dx = 0;
+    let dy = 0;
+    let gone = false;
+
+    const stamps = () => card.querySelectorAll('.card-stamp');
 
     const onDown = (e) => {
       if (e.button !== undefined && e.button !== 0) return;
-      if (e.target.closest('button')) return;
-      start = { x: e.clientX, y: e.clientY, t: Date.now() };
+      if (gone) return;
+      start = { x: e.clientX, y: e.clientY };
       moved = false;
+      dx = 0;
+      dy = 0;
       card.style.transition = 'none';
       card.setPointerCapture && card.setPointerCapture(e.pointerId);
       timer = setTimeout(() => {
@@ -367,53 +562,64 @@
     };
 
     const onMove = (e) => {
-      if (!start) return;
-      const dx = e.clientX - start.x;
-      const dy = e.clientY - start.y;
+      if (!start || gone) return;
+      dx = e.clientX - start.x;
+      dy = e.clientY - start.y;
       if (Math.abs(dx) > 6 || Math.abs(dy) > 6) {
         moved = true;
         if (timer) { clearTimeout(timer); timer = null; }
       }
       if (!moved) return;
-      const rot = dx / 18;
-      card.style.transform = `translate(${dx}px,${dy}px) rotate(${rot}deg)`;
-      const stampL = card.querySelector('.stamp-left');
-      const stampR = card.querySelector('.stamp-right');
-      const k = Math.min(Math.abs(dx) / 120, 1);
-      if (dx > 0) { stampL.style.opacity = k; stampR.style.opacity = 0; }
-      else { stampR.style.opacity = k; stampL.style.opacity = 0; }
+      const rot = dx / 24;
+      const shrink = Math.min(Math.hypot(dx, dy) / 4200, 0.035);
+      card.style.transform = `translate(${dx}px,${dy}px) rotate(${rot}deg) scale(${1 - shrink})`;
+
+      const horizontal = Math.abs(dx) >= Math.abs(dy);
+      const k = Math.min(Math.hypot(dx, dy) / 130, 1);
+      stamps().forEach((s) => {
+        let on = 0;
+        if (horizontal && s.classList.contains('stamp-left')) on = dx > 0 ? k : 0;
+        else if (horizontal && s.classList.contains('stamp-right')) on = dx < 0 ? k : 0;
+        else if (!horizontal && s.classList.contains('stamp-top')) on = dy < 0 ? k : 0;
+        else if (!horizontal && s.classList.contains('stamp-bottom')) on = dy > 0 ? k : 0;
+        if (on) s.style.transform = s.classList.contains('stamp-left') || s.classList.contains('stamp-right')
+          ? `rotate(${s.classList.contains('stamp-left') ? -12 : 12}deg) scale(${0.85 + on * 0.15})`
+          : `translateX(-50%) scale(${0.85 + on * 0.15})`;
+        s.style.opacity = on;
+      });
       e.preventDefault();
     };
 
-    const onUp = (e) => {
-      if (timer) { clearTimeout(timer); timer = null; }
-      if (!start) return;
-      const dx = e.clientX - start.x;
-      const dy = e.clientY - start.y;
-      const el = card;
-      start = null;
+    const settleBack = () => {
+      card.style.transition = 'transform .34s cubic-bezier(.2,.9,.3,1)';
+      card.style.transform = '';
+      stamps().forEach((s) => (s.style.opacity = 0));
+      setTimeout(() => { card.style.transition = ''; }, 360);
+    };
 
-      if (!moved || (Math.abs(dx) < 8 && Math.abs(dy) < 8)) {
-        el.style.transition = '';
-        el.style.transform = '';
+    const onUp = () => {
+      if (timer) { clearTimeout(timer); timer = null; }
+      if (!start || gone) return;
+      start = null;
+      const dist = Math.hypot(dx, dy);
+      if (!moved || dist < 8) {
+        card.style.transition = '';
+        card.style.transform = '';
         openDetail(card.dataset.id);
         return;
       }
-
-      if (Math.abs(dx) > 105) {
-        const dir = dx > 0 ? 1 : -1;
-        el.style.transition = 'transform .32s ease-out, opacity .32s ease-out';
-        el.style.transform = `translate(${dir * (window.innerWidth + 200)}px, ${dy + 40}px) rotate(${dir * 26}deg)`;
-        el.style.opacity = '0';
-        setTimeout(() => {
-          const id = state.order.shift();
-          state.order.push(id);
-          drawDeckCards();
-        }, 300);
+      if (dist >= SWIPE_MIN && state.order.length > 1) {
+        gone = true;
+        stamps().forEach((s) => {
+          s.style.transition = 'opacity .12s linear';
+          s.style.opacity = 0;
+        });
+        cycleTop(card, dx, dy);
+      } else if (dist >= SWIPE_MIN) {
+        settleBack();
+        toast('只有这一张');
       } else {
-        el.style.transition = '';
-        el.style.transform = '';
-        el.querySelectorAll('.card-stamp').forEach((s) => (s.style.opacity = 0));
+        settleBack();
       }
     };
 
@@ -423,9 +629,42 @@
     card.addEventListener('pointercancel', () => {
       if (timer) clearTimeout(timer);
       start = null;
-      card.style.transition = '';
-      card.style.transform = '';
+      settleBack();
     });
+  }
+
+  /* 把最上面那张「洗」到牌堆最后：它顺着手指动一下，再缩小沉进牌堆，后面的卡同时前进一位 */
+  function cycleTop(card, dx, dy) {
+    const cards = Array.from(els.deck.querySelectorAll('.card'));
+    const clamp = (v) => Math.max(Math.min(v, 80), -80);
+    const ax = clamp(dx * 0.5);
+    const ay = clamp(dy * 0.5);
+
+    card.style.zIndex = '40';
+    card.style.transition = `transform ${0.16 * SLOW}s ease-out`;
+    card.style.transform = `translate(${ax}px,${ay}px) rotate(${dx * 0.02}deg) scale(.95)`;
+
+    cards.forEach((c) => {
+      if (c === card) return;
+      const d = Number(c.dataset.depth || 0);
+      const nd = Math.max(d - 1, 0);
+      c.style.transition = `transform ${0.44 * SLOW}s cubic-bezier(.25,.8,.3,1)`;
+      c.style.transform = `translateY(${nd * 12}px) scale(${1 - nd * 0.045})`;
+      c.style.zIndex = String(20 - nd);
+    });
+
+    setTimeout(() => {
+      card.style.transition = `transform ${0.34 * SLOW}s cubic-bezier(.45,.05,.75,.35), opacity ${0.34 * SLOW}s ease-in`;
+      card.style.transform = `translate(${ax * 0.55}px,${ay * 0.55 + 58}px) rotate(${dx * 0.012}deg) scale(.6)`;
+      card.style.opacity = '0';
+    }, 150 * SLOW);
+
+    setTimeout(() => {
+      const id = state.order.shift();
+      if (id) state.order.push(id);
+      persistOrder().catch(() => {});
+      drawDeckCards();
+    }, 500 * SLOW);
   }
 
   /* ---------------- detail ---------------- */
@@ -550,6 +789,10 @@
     if (!d.name && !d.username && !d.account && !d.password) { toast('至少填一项内容'); return; }
     if (!d.name) d.name = d.username || d.account || '未命名';
     d.updatedAt = Date.now();
+    const idx0 = state.items.findIndex((x) => x.id === d.id);
+    if (idx0 < 0 && (typeof d.rank !== 'number' || !isFinite(d.rank))) {
+      d.rank = state.items.length ? Math.min(...state.items.map((i) => (typeof i.rank === 'number' ? i.rank : 0))) - 1 : 0;
+    }
 
     await dbPut({ ...d });
     const idx = state.items.findIndex((x) => x.id === d.id);
@@ -640,6 +883,47 @@
     toast(`导入完成：新增 ${added}，更新 ${updated}`);
   }
 
+  /* ---------------- 桌面图标 / 更新 ---------------- */
+  const ICON_COUNT = 12;
+
+  function currentIconChoice() {
+    try { return localStorage.getItem('bingyao.icon') || '0'; } catch (e) { return '0'; }
+  }
+
+  function renderIconChoices() {
+    const box = $('#iconChoices');
+    if (!box) return;
+    const sel = currentIconChoice();
+    let html = `<button type="button" class="icon-opt${sel === '0' ? ' sel' : ''}" data-icon="0"><img src="icons/icon-180.png" alt="默认图标"></button>`;
+    for (let i = 1; i <= ICON_COUNT; i++) {
+      html += `<button type="button" class="icon-opt${sel === String(i) ? ' sel' : ''}" data-icon="${i}"><img src="icons/alt/alt-${i}.png" alt="图标 ${i}"></button>`;
+    }
+    box.innerHTML = html;
+  }
+
+  function chooseIcon(v) {
+    try { localStorage.setItem('bingyao.icon', v); } catch (e) {}
+    const link = document.getElementById('touchIcon');
+    if (link) link.setAttribute('href', v === '0' ? 'icons/icon-180.png' : `icons/alt/alt-${v}.png`);
+    renderIconChoices();
+    toast('已选择，重新添加主屏幕图标后生效');
+  }
+
+  async function checkUpdate() {
+    toast('正在检查更新…');
+    try {
+      if ('caches' in window) {
+        const keys = await caches.keys();
+        await Promise.all(keys.map((k) => caches.delete(k)));
+      }
+      if ('serviceWorker' in navigator) {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(regs.map((r) => r.unregister()));
+      }
+    } catch (e) {}
+    setTimeout(() => location.reload(), 350);
+  }
+
   /* ---------------- events ---------------- */
   function bindEvents() {
     $('#btnAdd').addEventListener('click', () => openEditor(null));
@@ -673,8 +957,17 @@
 
     $('#btnSettings').addEventListener('click', () => {
       els.statCount.textContent = String(state.items.length);
+      renderIconChoices();
+      $('#appVersion').textContent = '冰钥 ' + APP_VERSION;
       openSheet(els.settings);
     });
+
+    $('#iconChoices').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-icon]');
+      if (b) chooseIcon(b.dataset.icon);
+    });
+    $('#btnIconHelp').addEventListener('click', () => openSheet(els.iconHelp));
+    $('#btnUpdate').addEventListener('click', checkUpdate);
 
     $('#btnExport').addEventListener('click', exportBackup);
     $('#btnImport').addEventListener('click', () => $('#importInput').click());
@@ -756,9 +1049,16 @@
     });
 
     els.grid.addEventListener('click', (e) => {
+      if (Date.now() < suppressGridClickUntil) return;
       const card = e.target.closest('.gcard');
       if (card) openDetail(card.dataset.id);
     });
+    // 拖拽时卡片会被移到 body，事件必须挂在 document 上才能一直收到
+    document.addEventListener('touchstart', onGridTouchStart, { passive: true });
+    document.addEventListener('touchmove', onGridTouchMove, { passive: false });
+    document.addEventListener('touchend', onGridTouchEnd);
+    document.addEventListener('touchcancel', onGridTouchEnd);
+    document.addEventListener('mousedown', onGridMouseDown);
 
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
@@ -775,15 +1075,24 @@
     if (new URLSearchParams(location.search).has('demo')) {
       const existing = await dbAll();
       if (!existing.length) {
-        for (const d of DEMO) await dbPut({ ...emptyItem(), ...d });
+        let i = 0;
+        for (const d of DEMO) await dbPut({ ...emptyItem(), ...d, rank: i++ });
       }
     }
     state.items = await dbAll();
     dbg('items=' + state.items.length);
-    state.items.sort((a, b) =>
-      (b.updatedAt || 0) - (a.updatedAt || 0) ||
-      (b.createdAt || 0) - (a.createdAt || 0) ||
-      String(a.name || '').localeCompare(String(b.name || '')));
+    // 排序：有 rank 用 rank；老数据没有 rank 的按更新时间补一份（只在首次升级时写回）
+    const missing = state.items.filter((i) => typeof i.rank !== 'number');
+    if (missing.length) {
+      state.items.sort((a, b) =>
+        (b.updatedAt || 0) - (a.updatedAt || 0) ||
+        (b.createdAt || 0) - (a.createdAt || 0) ||
+        String(a.name || '').localeCompare(String(b.name || '')));
+      state.items.forEach((it, i) => { it.rank = i; });
+      for (const it of state.items) await dbPut({ ...it });
+    } else {
+      state.items.sort((a, b) => a.rank - b.rank);
+    }
     state.order = state.items.map((i) => i.id);
     renderDeck();
     dbg('deckKids=' + els.deck.children.length + ' deckH=' + els.deck.clientHeight + ' emptyHidden=' + els.empty.classList.contains('hidden'));
